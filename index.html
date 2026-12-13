@@ -873,14 +873,9 @@ function viewMonth(){
       <div class="sum-col"><div class="lbl">Total expenses</div><div class="big" data-count="exp" data-to="${M.youPay}">${money(M.youPay)}</div>${M.shares?`<div class="sub">${money(M.bills)} bills − ${money(M.shares)} shared</div>`:''}</div>
       <div class="op">=</div>
       <div class="sum-col"><div class="lbl">Left this month</div><div class="big ${M.left<0?'neg':'pos'}" data-count="left" data-to="${M.left}">${money(M.left)}</div></div>
-      <table class="sum-tbl"><thead><tr><th></th><th class="num">Income</th><th class="num">Expenses</th><th class="num">Left</th></tr></thead><tbody>
-        ${M.P.map(({p, C}) => `<tr><td>${p.label}</td><td class="num">${money(C.incomeT)}</td><td class="num">${money(C.youPay)}</td><td class="num ${C.left<0?'neg':''}"><b>${money(C.left)}</b></td></tr>`).join('')}
-        <tr class="total"><td>Month total</td><td class="num">${money(M.income)}</td><td class="num">${money(M.youPay)}</td><td class="num ${M.left<0?'neg':''}">${money(M.left)}</td></tr>
-      </tbody></table>
     </div>
-    ${quickAdd(ym)}
     ${allocMeter(ym, M)}
-    ${data.allocs.length ? `<div class="stats">${bucketStats}<div class="card stat"><div class="lbl">Free / unallocated</div><div class="num ${M.unalloc<0?'neg':''}">${money(M.unalloc)}</div></div></div>` : ''}
+    ${quickAdd(ym)}
     ${draftsSection()}
     <div class="cut-grid ${M.P.length > 2 ? 'many' : ''}">${M.P.map(({p, C}) => cutCard(ym, p, C)).join('')}</div>${footer()}`;
 }
@@ -1532,10 +1527,11 @@ function allocMeter(ym, M){
     <div class="alloc-legend">
       <span><i style="background:var(--blue)"></i> Play money (the rest): <b>${money(monthPlay)}</b> (${monthPlayPct}%)</span>
     </div>
-    <table class="sum-tbl" style="margin-top:8px"><thead><tr><th>Cutoff</th><th class="num">Income</th><th class="num">Needs/debts (60%)</th><th class="num">Savings (20%)</th><th class="num">Play money (rest)</th></tr></thead><tbody>
+    <details style="margin-top:6px"><summary style="cursor:pointer;font-size:12px;color:var(--muted);font-weight:600">Per-cutoff breakdown</summary>
+    <table class="sum-tbl" style="margin-top:4px"><thead><tr><th>Cutoff</th><th class="num">Income</th><th class="num">Needs (60%)</th><th class="num">Savings (20%)</th><th class="num">Play (rest)</th></tr></thead><tbody>
       ${cutRows}
       <tr class="total"><td>Month</td><td class="num">${money(income)}</td><td class="num">${money(needsAmt)} (${needsPct}%)</td><td class="num">${money(savingsTarget)} (20%)</td><td class="num ${monthPlay <= 0 ? 'neg' : ''}">${money(monthPlay)} (${monthPlayPct}%)</td></tr>
-    </tbody></table>
+    </tbody></table></details>
   </div>`;
 }
 
