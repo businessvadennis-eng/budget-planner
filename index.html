@@ -1487,15 +1487,29 @@ function allocMeter(ym, M){
   if (!budgetRuleActive(ym)) return '';
   const income = M.income;
   if (income <= 0) return '';
+  // Target amounts based on income
+  const needsTarget = Math.round(income * BUDGET_RULE.needs / 100);
+  const savingsTarget = Math.round(income * BUDGET_RULE.savings / 100);
+  const playTarget = Math.round(income * BUDGET_RULE.play / 100);
+  // Actual amounts
   const needsAmt = M.youPay;
   const savingsAmt = sum(Object.entries(M.buckets).filter(([n]) => /sav|emerg|fund/i.test(n)).map(([,v]) => v));
   const playAmt = sum(Object.entries(M.buckets).filter(([n]) => /play|fun|wants/i.test(n)).map(([,v]) => v));
-  const otherBuckets = M.left - needsAmt > 0 ? sum(Object.values(M.buckets)) : 0;
   const needsPct = Math.round(needsAmt / income * 100);
   const savingsPct = Math.round(savingsAmt / income * 100);
   const playPct = Math.round(playAmt / income * 100);
   const unallocPct = Math.max(0, 100 - needsPct - savingsPct - playPct);
-  const status = (actual, target) => actual > target ? `<span class="over">${actual}%</span> (target ${target}%)` : actual === target ? `<span class="under">${actual}%</span>` : `<span class="under">${actual}%</span> (target ${target}%)`;
+  const diff = (actual, target) => {
+    const d = actual - target;
+    if (d > 0) return `<span class="over">${money(d)} over</span>`;
+    if (d < 0) return `<span class="under">${money(Math.abs(d))} under</span>`;
+    return `<span class="under">on target</span>`;
+  };
+  // Per-cutoff breakdown
+  const cutRows = M.P.map(({p, C}) => {
+    const cutIncome = C.incomeT;
+    return `<tr><td>${p.label}</td><td class="num">${money(cutIncome)}</td><td class="num">${money(Math.round(cutIncome * BUDGET_RULE.needs / 100))}</td><td class="num">${money(Math.round(cutIncome * BUDGET_RULE.savings / 100))}</td><td class="num">${money(Math.round(cutIncome * BUDGET_RULE.play / 100))}</td></tr>`;
+  }).join('');
   return `<div class="alloc-meter card pad">
     <div class="sec-t" style="margin-bottom:8px">Budget allocation vs 60/20/20 rule</div>
     <div class="alloc-bar">
@@ -1505,12 +1519,14 @@ function allocMeter(ym, M){
       ${unallocPct > 0 ? `<div style="width:${unallocPct}%;background:var(--surface-2);color:var(--muted)">${unallocPct > 8 ? unallocPct+'%' : ''}</div>` : ''}
     </div>
     <div class="alloc-legend">
-      <span><i style="background:#c0392b"></i> Needs/debts ${status(needsPct, BUDGET_RULE.needs)} = ${money(needsAmt)}</span>
-      <span><i style="background:var(--accent)"></i> Savings ${status(savingsPct, BUDGET_RULE.savings)} = ${money(savingsAmt)}</span>
-      <span><i style="background:var(--blue)"></i> Play ${status(playPct, BUDGET_RULE.play)} = ${money(playAmt)}</span>
-      ${unallocPct > 0 ? `<span><i style="background:var(--surface-2)"></i> Unallocated ${unallocPct}% = ${money(income - needsAmt - savingsAmt - playAmt)}</span>` : ''}
+      <span><i style="background:#c0392b"></i> Needs ${needsPct}%: ${money(needsAmt)} of ${money(needsTarget)} ${diff(needsAmt, needsTarget)}</span>
+      <span><i style="background:var(--accent)"></i> Savings ${savingsPct}%: ${money(savingsAmt)} of ${money(savingsTarget)} ${diff(savingsAmt, savingsTarget)}</span>
+      <span><i style="background:var(--blue)"></i> Play ${playPct}%: ${money(playAmt)} of ${money(playTarget)} ${diff(playAmt, playTarget)}</span>
     </div>
-    <div class="alloc-target">Target: <b>${BUDGET_RULE.needs}%</b> needs / <b>${BUDGET_RULE.savings}%</b> savings / <b>${BUDGET_RULE.play}%</b> play${needsPct > BUDGET_RULE.needs ? ` &middot; <span class="over">bills ${needsPct - BUDGET_RULE.needs}% over target</span>` : ''}</div>
+    <table class="sum-tbl" style="margin-top:8px"><thead><tr><th>Cutoff</th><th class="num">Income</th><th class="num">Needs (60%)</th><th class="num">Savings (20%)</th><th class="num">Play (20%)</th></tr></thead><tbody>
+      ${cutRows}
+      <tr class="total"><td>Month</td><td class="num">${money(income)}</td><td class="num">${money(needsTarget)}</td><td class="num">${money(savingsTarget)}</td><td class="num">${money(playTarget)}</td></tr>
+    </tbody></table>
   </div>`;
 }
 
