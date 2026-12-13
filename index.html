@@ -386,6 +386,18 @@ td .sub{color:var(--muted);font-size:12px;white-space:normal}
 .mact{display:flex;justify-content:flex-end;gap:8px;margin-top:20px}
 .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--text);color:var(--bg);padding:10px 16px;border-radius:8px;font-size:13px;z-index:60;opacity:0;transition:opacity .2s;pointer-events:none}
 .toast.show{opacity:1}
+/* cloud sync */
+.sync-status{font-size:11px;color:var(--muted);padding:4px 0;text-align:center;line-height:1.3}
+.sync-status.ok{color:var(--good)}
+.sync-status.err{color:var(--bad)}
+.sync-dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--muted);margin-right:4px;vertical-align:1px}
+.sync-dot.ok{background:var(--good)}
+.sync-dot.err{background:var(--bad)}
+.sync-dot.syncing{background:var(--warn);animation:pulse 1.5s infinite}
+.gh-token-input{width:100%;padding:9px 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg);font-family:monospace;font-size:12px}
+.sync-info{font-size:12px;color:var(--muted);line-height:1.5;margin:10px 0}
+.sync-info a{color:var(--accent)}
+.sync-info code{background:var(--surface-2);padding:1px 5px;border-radius:4px;font-size:11px}
 /* ---------- mobile app layout ---------- */
 .mbar,.bnav,.drawer-bg{display:none}
 @media (max-width:860px){
@@ -467,6 +479,8 @@ td .sub{color:var(--muted);font-size:12px;white-space:normal}
     <div class="fx-meta" id="fx-meta"></div>
   </div>
   <div class="side-foot">
+    <div id="sync-indicator" class="sync-status"></div>
+    <button class="btn sm" data-act="cloud-sync" title="Cloud sync settings"><i class="ic ic-refresh-cw" aria-hidden="true"></i> Cloud Sync</button>
     <button class="btn sm primary" data-act="import" title="Restore from a MoneyFest backup file"><i class="ic ic-folder-open" aria-hidden="true"></i> Restore backup</button>
     <button class="btn sm" data-act="export" title="Download a backup .json file"><i class="ic ic-save" aria-hidden="true"></i> Backup</button>
     <button class="btn sm" data-act="share" title="Share MoneyFest with friends"><i class="ic ic-share-2" aria-hidden="true"></i> Share with friends</button>
@@ -559,7 +573,7 @@ function instStatus(b){
 }
 const installments = () => data.bills.filter(b => b.kind === 'installment' && b.start && num(b.months));
 const cutDay = (ym, c) => { const [y,m] = ym.split('-').map(Number); return c === '15th' ? 15 : Math.min(30, new Date(y, m, 0).getDate()); };
-function persist(){ try { localStorage.setItem(KEY, JSON.stringify(data)); } catch(e){ storageOK = false; } }
+function persist(){ try { localStorage.setItem(KEY, JSON.stringify(data)); } catch(e){ storageOK = false; } ghScheduleSync(); }
 
 /* ---------- schemas ---------- */
 const SCHEMA = {
@@ -1449,6 +1463,171 @@ async function importFile(file){
   };
 }
 
+/* ---------- cloud sync (GitHub) ---------- */
+const GH = {
+  owner: 'businessvadennis-eng',
+  repo: 'budget-planner',
+  file: 'data/budget.json',
+  sha: null,
+  syncing: false,
+  lastSync: null,
+  timer: null
+};
+
+function ghToken(){ return localStorage.getItem('cio-gh-token') || ''; }
+function ghSetToken(t){ localStorage.setItem('cio-gh-token', t); }
+function ghRemoveToken(){ localStorage.removeItem('cio-gh-token'); GH.sha = null; GH.lastSync = null; }
+
+function utf8ToBase64(str){
+  return btoa(Array.from(new TextEncoder().encode(str), b => String.fromCharCode(b)).join(''));
+}
+function base64ToUtf8(b64){
+  return new TextDecoder().decode(Uint8Array.from(atob(b64), c => c.charCodeAt(0)));
+}
+
+function syncIndicator(state, msg){
+  const el = $('#sync-indicator');
+  if (!el) return;
+  const dot = state === 'syncing' ? 'syncing' : state === 'ok' ? 'ok' : state === 'err' ? 'err' : '';
+  el.className = 'sync-status' + (state ? ' ' + state : '');
+  el.innerHTML = dot ? `<span class="sync-dot ${dot}"></span>${esc(msg)}` : esc(msg);
+}
+
+async function ghRead(){
+  const token = ghToken();
+  if (!token) return null;
+  try {
+    const res = await fetch(`https://api.github.com/repos/${GH.owner}/${GH.repo}/contents/${GH.file}`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github.v3+json' }
+    });
+    if (res.status === 404) return { notFound: true };
+    if (!res.ok) return null;
+    const json = await res.json();
+    GH.sha = json.sha;
+    const content = JSON.parse(base64ToUtf8(json.content));
+    return { content, sha: json.sha };
+  } catch(e){ return null; }
+}
+
+async function ghWrite(){
+  const token = ghToken();
+  if (!token || GH.syncing) return false;
+  GH.syncing = true;
+  syncIndicator('syncing', 'Syncing...');
+  try {
+    const payload = { app:'cio-budget', version:1, synced:new Date().toISOString(), data };
+    const body = {
+      message: `Budget sync ${new Date().toISOString().slice(0,16).replace('T',' ')}`,
+      content: utf8ToBase64(JSON.stringify(payload, null, 1))
+    };
+    if (GH.sha) body.sha = GH.sha;
+    const res = await fetch(`https://api.github.com/repos/${GH.owner}/${GH.repo}/contents/${GH.file}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github.v3+json', 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    if (res.ok){
+      const result = await res.json();
+      GH.sha = result.content.sha;
+      GH.lastSync = new Date();
+      syncIndicator('ok', 'Synced ' + GH.lastSync.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}));
+      return true;
+    } else if (res.status === 409){
+      // SHA conflict - re-read and retry once
+      const fresh = await ghRead();
+      if (fresh && fresh.sha){ GH.sha = fresh.sha; GH.syncing = false; return ghWrite(); }
+    }
+    syncIndicator('err', 'Sync failed');
+    return false;
+  } catch(e){
+    syncIndicator('err', 'Sync failed');
+    return false;
+  } finally { GH.syncing = false; }
+}
+
+function ghScheduleSync(){
+  if (!ghToken()) return;
+  clearTimeout(GH.timer);
+  GH.timer = setTimeout(() => ghWrite(), 2000);
+}
+
+async function ghLoadOnStart(){
+  if (!ghToken()) return;
+  syncIndicator('syncing', 'Loading from cloud...');
+  const result = await ghRead();
+  if (result && result.content && result.content.data){
+    const cloud = result.content.data;
+    // Use cloud data if it has more items or is newer
+    const localN = data.incomes.length + data.bills.length;
+    const cloudN = (cloud.incomes||[]).length + (cloud.bills||[]).length;
+    if (cloudN >= localN){
+      data = Object.assign({incomes:[], bills:[], allocs:[], paid:{}, settings:{currency:'₱'}}, cloud);
+      data.paid ||= {}; data.settings ||= {currency:'₱'}; CUR = data.settings.currency || '₱';
+      persist();
+      render();
+    }
+    GH.lastSync = new Date();
+    syncIndicator('ok', 'Loaded from cloud');
+  } else if (result && result.notFound){
+    // No cloud file yet - push current data
+    syncIndicator('syncing', 'First sync...');
+    await ghWrite();
+  } else {
+    syncIndicator('err', 'Could not reach cloud');
+  }
+}
+
+function openSyncModal(){
+  const token = ghToken();
+  const connected = !!token;
+  const tokenMask = token ? token.slice(0,7) + '...' + token.slice(-4) : '';
+  showModal(`<h2>${ic('refresh-cw')} Cloud Sync</h2>
+    ${connected ? `
+      <div style="background:var(--accent-soft);padding:10px 12px;border-radius:8px;margin-bottom:12px;font-size:13px;color:var(--accent);font-weight:600">
+        <span class="sync-dot ok"></span> Connected
+        ${GH.lastSync ? ' &middot; last synced ' + GH.lastSync.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}) : ''}
+      </div>
+      <p class="sync-info">Token: <code>${esc(tokenMask)}</code></p>
+      <p class="sync-info">Syncing to: <code>${GH.owner}/${GH.repo}/${GH.file}</code></p>
+      <div class="mact">
+        <button class="btn danger" id="gh-disconnect">Disconnect</button>
+        <button class="btn" data-act="close">Close</button>
+        <button class="btn primary" id="gh-sync-now">${ic('refresh-cw')} Sync now</button>
+      </div>
+    ` : `
+      <p class="sync-info">Save your budget data to GitHub so you never lose it. Changes sync automatically.</p>
+      <p class="sync-info"><b>Setup:</b> Create a GitHub Personal Access Token (fine-grained) with <code>Contents</code> read/write access to your <code>${GH.owner}/${GH.repo}</code> repo.</p>
+      <p class="sync-info"><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Create token on GitHub ${ic('external-link')}</a></p>
+      <div class="fld" style="margin:12px 0">
+        <label>GitHub Personal Access Token</label>
+        <input type="password" id="gh-token-input" class="gh-token-input" placeholder="github_pat_...">
+      </div>
+      <div class="mact">
+        <button class="btn" data-act="close">Cancel</button>
+        <button class="btn primary" id="gh-connect">Connect</button>
+      </div>
+    `}
+  `);
+  if (!connected){
+    const btn = $('#gh-connect');
+    if (btn) btn.onclick = async () => {
+      const input = $('#gh-token-input');
+      const t = input ? input.value.trim() : '';
+      if (!t){ toast('Enter your token'); return; }
+      ghSetToken(t);
+      closeModal();
+      toast('Connecting...');
+      await ghLoadOnStart();
+      render();
+    };
+  } else {
+    const disc = $('#gh-disconnect');
+    if (disc) disc.onclick = () => { ghRemoveToken(); syncIndicator('', ''); closeModal(); toast('Disconnected from cloud'); };
+    const sync = $('#gh-sync-now');
+    if (sync) sync.onclick = async () => { closeModal(); await ghWrite(); };
+  }
+}
+
 /* ---------- events ---------- */
 document.addEventListener('click', e => {
   const sg = e.target.closest('[data-seg]');
@@ -1497,6 +1676,7 @@ document.addEventListener('click', e => {
   else if (act === 'close') closeModal();
   else if (act === 'export') exportBackup();
   else if (act === 'import') $('#import-file').click();
+  else if (act === 'cloud-sync') openSyncModal();
 });
 document.addEventListener('change', e => {
   const el = e.target;
@@ -1525,6 +1705,8 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal()
   if (e.key === 'Enter' && e.target.closest && e.target.closest('.w-form')){ e.preventDefault(); wizardAdd(SCHED() && $('[data-act=wadd-inc]') ? 'incomes' : 'bills'); } });
 
 fxInit(); renderTallySide(); load(); readRoute(); try { history.replaceState(null, '', '#' + routeOf()); } catch(e){} render();
+// Cloud sync: load from GitHub on start (non-blocking)
+if (ghToken()) ghLoadOnStart();
 </script>
 </body>
 </html>
