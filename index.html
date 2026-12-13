@@ -730,16 +730,23 @@ function cutoff(ym, c){
   const youPay = billT - shareT, left = incomeT - youPay;
   const al = data.allocs.filter(a => allocPeriod(a, ym) === c);
   const isPlayBucket = a => /play|fun|wants/i.test(a.name);
-  const fixed = al.filter(a => a.mode !== 'pct' && !isPlayBucket(a)).map(a => ({a, amt:num(a.value)}));
+  const isSavingsBucket = a => /sav|emerg|fund/i.test(a.name);
+  // 1. Fixed non-savings, non-play buckets first
+  const fixed = al.filter(a => a.mode !== 'pct' && !isPlayBucket(a) && !isSavingsBucket(a)).map(a => ({a, amt:num(a.value)}));
   const fixedT = sum(fixed, r => r.amt);
-  const rest = Math.max(0, left - fixedT);
-  const pct = al.filter(a => a.mode === 'pct' && !isPlayBucket(a)).map(a => ({a, amt:Math.round(rest * num(a.value) / 100)}));
+  // 2. Savings: % of INCOME (not % of what's left) - savings is prioritized
+  const savBuckets = al.filter(a => isSavingsBucket(a));
+  const savAllocs = savBuckets.map(a => ({a, amt: a.mode === 'pct' ? Math.round(incomeT * num(a.value) / 100) : num(a.value)}));
+  const savT = sum(savAllocs, r => r.amt);
+  // 3. Other % buckets from what's left after fixed and savings
+  const rest = Math.max(0, left - fixedT - savT);
+  const pct = al.filter(a => a.mode === 'pct' && !isPlayBucket(a) && !isSavingsBucket(a)).map(a => ({a, amt:Math.round(rest * num(a.value) / 100)}));
   const pctT = sum(pct, r => r.amt);
-  // Play money buckets auto-calculate: whatever is left after all other allocations
-  const playRest = Math.max(0, left - fixedT - pctT);
+  // 4. Play money: whatever is left after everything else
+  const playRest = Math.max(0, left - fixedT - savT - pctT);
   const playBuckets = al.filter(a => isPlayBucket(a));
   const playAllocs = playBuckets.length ? playBuckets.map((a, i) => ({a, amt: i === 0 ? playRest : 0})) : [];
-  const allocs = [...fixed, ...pct, ...playAllocs];
+  const allocs = [...savAllocs, ...fixed, ...pct, ...playAllocs];
   const allocT = sum(allocs, r => r.amt);
   const paidN = bills.filter(r => isPaid(r.b, ym, r)).length;
   return {salary, shares, bills, incomeT, shareT, billT, youPay, left, allocs, allocT, unalloc:left - allocT, paidN};
