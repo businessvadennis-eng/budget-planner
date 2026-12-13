@@ -729,11 +729,17 @@ function cutoff(ym, c){
   const incomeT = sum(salary, r => r.amt), shareT = sum(shares, r => r.amt), billT = sum(bills, r => r.amt);
   const youPay = billT - shareT, left = incomeT - youPay;
   const al = data.allocs.filter(a => allocPeriod(a, ym) === c);
-  const fixed = al.filter(a => a.mode !== 'pct').map(a => ({a, amt:num(a.value)}));
+  const isPlayBucket = a => /play|fun|wants/i.test(a.name);
+  const fixed = al.filter(a => a.mode !== 'pct' && !isPlayBucket(a)).map(a => ({a, amt:num(a.value)}));
   const fixedT = sum(fixed, r => r.amt);
   const rest = Math.max(0, left - fixedT);
-  const pct = al.filter(a => a.mode === 'pct').map(a => ({a, amt:Math.round(rest * num(a.value) / 100)}));
-  const allocs = [...fixed, ...pct];
+  const pct = al.filter(a => a.mode === 'pct' && !isPlayBucket(a)).map(a => ({a, amt:Math.round(rest * num(a.value) / 100)}));
+  const pctT = sum(pct, r => r.amt);
+  // Play money buckets auto-calculate: whatever is left after all other allocations
+  const playRest = Math.max(0, left - fixedT - pctT);
+  const playBuckets = al.filter(a => isPlayBucket(a));
+  const playAllocs = playBuckets.length ? playBuckets.map((a, i) => ({a, amt: i === 0 ? playRest : 0})) : [];
+  const allocs = [...fixed, ...pct, ...playAllocs];
   const allocT = sum(allocs, r => r.amt);
   const paidN = bills.filter(r => isPaid(r.b, ym, r)).length;
   return {salary, shares, bills, incomeT, shareT, billT, youPay, left, allocs, allocT, unalloc:left - allocT, paidN};
@@ -916,7 +922,7 @@ function cutCard(ym, p, C){
       <div class="tot big"><span>Left after bills</span><span class="${C.left<0?'neg':'pos'}">${money(C.left)}</span></div>
     </div>
     <div class="sec"><div class="sec-t">Where the rest goes <a data-act="add" data-store="allocs" data-cut="${c==='15th'||c==='30th'?c:'15th'}">${ic('plus')} Add</a></div>
-      ${C.allocs.length ? C.allocs.map(r => `<div class="line"><div class="nm">${esc(r.a.name)}${r.a.mode==='pct'?`<span class="tag">${num(r.a.value)}%</span>`:''}${r.a.where?`<small>${esc(r.a.where)}</small>`:''}</div><div class="amt">${money(r.amt)}</div>${rowActs('allocs', r.a.id)}</div>`).join('') : '<div class="empty">Add savings or play money buckets</div>'}
+      ${C.allocs.length ? C.allocs.map(r => { const isPlay = /play|fun|wants/i.test(r.a.name); return `<div class="line"><div class="nm">${esc(r.a.name)}${isPlay?'<span class="tag" style="background:var(--blue-soft);color:var(--blue)">auto</span>':r.a.mode==='pct'?`<span class="tag">${num(r.a.value)}%</span>`:''}${r.a.where?`<small>${esc(r.a.where)}</small>`:''}</div><div class="amt">${money(r.amt)}</div>${rowActs('allocs', r.a.id)}</div>`; }).join('') : '<div class="empty">Add savings or play money buckets</div>'}
       <div class="tot big"><span>Free / unallocated</span><span class="${C.unalloc<0?'neg':''}">${money(C.unalloc)}</span></div>
       ${C.unalloc < 0 ? `<p class="note neg">Your buckets add up to more than what's left. Lower a bucket or an expense.</p>` : ''}
     </div></div>`;
