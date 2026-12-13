@@ -1481,7 +1481,7 @@ function confirmDel(store, id){
 }
 
 /* ---------- 60/20/20 budget allocation ---------- */
-const BUDGET_RULE = {start:'2027-10', needs:60, savings:20, play:20};
+const BUDGET_RULE = {start:'2026-12', needs:60, savings:20, play:20};
 function budgetRuleActive(ym){ return idx(ym) >= idx(BUDGET_RULE.start); }
 function allocMeter(ym, M){
   if (!budgetRuleActive(ym)) return '';
