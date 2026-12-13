@@ -1487,13 +1487,16 @@ function allocMeter(ym, M){
   if (!budgetRuleActive(ym)) return '';
   const income = M.income;
   if (income <= 0) return '';
+  // Targets (60/20/20 default)
+  const needsTarget = Math.round(income * BUDGET_RULE.needs / 100);
+  const savingsTarget = Math.round(income * BUDGET_RULE.savings / 100);
+  const playTarget = Math.round(income * BUDGET_RULE.play / 100);
   // Actual amounts
   const needsAmt = M.youPay;
   const savingsAmt = sum(Object.entries(M.buckets).filter(([n]) => /sav|emerg|fund/i.test(n)).map(([,v]) => v));
-  // Play money = whatever is left after needs and savings
+  // Play money = what's left after needs/debts and savings
   const playAmt = Math.max(0, income - needsAmt - savingsAmt);
-  // Targets
-  const savingsTarget = Math.round(income * BUDGET_RULE.savings / 100);
+  // Percentages
   const needsPct = Math.round(needsAmt / income * 100);
   const savingsPct = Math.round(savingsAmt / income * 100);
   const playPct = Math.max(0, 100 - needsPct - savingsPct);
@@ -1503,30 +1506,35 @@ function allocMeter(ym, M){
     if (d < 0) return `<span class="under">${money(Math.abs(d))} under</span>`;
     return `<span class="under">on target</span>`;
   };
-  // Per-cutoff breakdown: play = income - needs - savings for that cutoff
+  // Per-cutoff breakdown
   const cutRows = M.P.map(({p, C}) => {
     const ci = C.incomeT;
     const cn = C.youPay;
     const cs = Math.round(ci * BUDGET_RULE.savings / 100);
     const cp = Math.max(0, ci - cn - cs);
-    return `<tr><td>${p.label}</td><td class="num">${money(ci)}</td><td class="num">${money(cn)}</td><td class="num">${money(cs)}</td><td class="num ${cp <= 0 ? 'neg' : ''}">${money(cp)}</td></tr>`;
+    return `<tr><td>${p.label}</td><td class="num">${money(ci)}</td><td class="num">${money(cn)} <small style="color:var(--muted)">(${ci ? Math.round(cn/ci*100) : 0}%)</small></td><td class="num">${money(cs)} <small style="color:var(--muted)">(20%)</small></td><td class="num ${cp <= 0 ? 'neg' : ''}">${money(cp)} <small style="color:var(--muted)">(${ci ? Math.round(cp/ci*100) : 0}%)</small></td></tr>`;
   }).join('');
   const monthPlay = Math.max(0, income - needsAmt - savingsTarget);
+  const monthPlayPct = Math.round(monthPlay / income * 100);
   return `<div class="alloc-meter card pad">
-    <div class="sec-t" style="margin-bottom:8px">Budget rule: Needs first, then 20% savings, rest is play money</div>
+    <div class="sec-t" style="margin-bottom:8px">60/20/20 budget rule</div>
     <div class="alloc-bar">
-      <div class="ab-needs" style="width:${needsPct}%" title="Needs/Bills: ${needsPct}%">${needsPct > 8 ? needsPct+'%' : ''}</div>
-      <div class="ab-savings" style="width:${savingsPct}%" title="Savings: ${savingsPct}%">${savingsPct > 8 ? savingsPct+'%' : ''}</div>
-      <div class="ab-play" style="width:${playPct}%" title="Play: ${playPct}%">${playPct > 8 ? playPct+'%' : ''}</div>
+      <div class="ab-needs" style="width:${BUDGET_RULE.needs}%" title="Needs target: ${BUDGET_RULE.needs}%">${BUDGET_RULE.needs}%</div>
+      <div class="ab-savings" style="width:${BUDGET_RULE.savings}%" title="Savings target: ${BUDGET_RULE.savings}%">${BUDGET_RULE.savings}%</div>
+      <div class="ab-play" style="width:${BUDGET_RULE.play}%" title="Play target: ${BUDGET_RULE.play}%">${BUDGET_RULE.play}%</div>
+    </div>
+    <div class="alloc-legend" style="margin-bottom:4px">
+      <span><i style="background:#c0392b"></i> Needs/debts: target ${money(needsTarget)} | actual <b>${money(needsAmt)}</b> (${needsPct}%) ${diff(needsAmt, needsTarget)}</span>
+    </div>
+    <div class="alloc-legend" style="margin-bottom:4px">
+      <span><i style="background:var(--accent)"></i> Savings: target ${money(savingsTarget)} | actual <b>${money(savingsAmt)}</b> (${savingsPct}%) ${diff(savingsAmt, savingsTarget)}</span>
     </div>
     <div class="alloc-legend">
-      <span><i style="background:#c0392b"></i> Needs/debts ${needsPct}%: ${money(needsAmt)}</span>
-      <span><i style="background:var(--accent)"></i> Savings ${savingsPct}%: ${money(savingsAmt)} of ${money(savingsTarget)} ${diff(savingsAmt, savingsTarget)}</span>
-      <span><i style="background:var(--blue)"></i> Play money ${playPct}%: <b>${money(playAmt)}</b></span>
+      <span><i style="background:var(--blue)"></i> Play money (the rest): <b>${money(monthPlay)}</b> (${monthPlayPct}%)</span>
     </div>
-    <table class="sum-tbl" style="margin-top:8px"><thead><tr><th>Cutoff</th><th class="num">Income</th><th class="num">Needs/debts</th><th class="num">Savings (20%)</th><th class="num">Play (the rest)</th></tr></thead><tbody>
+    <table class="sum-tbl" style="margin-top:8px"><thead><tr><th>Cutoff</th><th class="num">Income</th><th class="num">Needs/debts (60%)</th><th class="num">Savings (20%)</th><th class="num">Play money (rest)</th></tr></thead><tbody>
       ${cutRows}
-      <tr class="total"><td>Month</td><td class="num">${money(income)}</td><td class="num">${money(needsAmt)}</td><td class="num">${money(savingsTarget)}</td><td class="num ${monthPlay <= 0 ? 'neg' : ''}">${money(monthPlay)}</td></tr>
+      <tr class="total"><td>Month</td><td class="num">${money(income)}</td><td class="num">${money(needsAmt)} (${needsPct}%)</td><td class="num">${money(savingsTarget)} (20%)</td><td class="num ${monthPlay <= 0 ? 'neg' : ''}">${money(monthPlay)} (${monthPlayPct}%)</td></tr>
     </tbody></table>
   </div>`;
 }
