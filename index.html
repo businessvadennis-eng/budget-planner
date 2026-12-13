@@ -386,6 +386,28 @@ td .sub{color:var(--muted);font-size:12px;white-space:normal}
 .mact{display:flex;justify-content:flex-end;gap:8px;margin-top:20px}
 .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--text);color:var(--bg);padding:10px 16px;border-radius:8px;font-size:13px;z-index:60;opacity:0;transition:opacity .2s;pointer-events:none}
 .toast.show{opacity:1}
+/* drafts */
+.draft-card{border-style:dashed;border-color:var(--warn)}
+.draft-line{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px dashed var(--border)}
+.draft-line:last-child{border-bottom:0}
+.draft-line .nm{flex:1;min-width:0}
+.draft-line .nm small{display:block;color:var(--muted);font-size:12px}
+.draft-line .amt{font-variant-numeric:tabular-nums;color:var(--muted);font-style:italic}
+.draft-convert{font-size:12px;color:var(--accent);cursor:pointer;font-weight:600}
+/* budget allocation meter */
+.alloc-meter{margin-bottom:16px}
+.alloc-bar{display:flex;height:28px;border-radius:8px;overflow:hidden;font-size:11px;font-weight:700}
+.alloc-bar > div{display:flex;align-items:center;justify-content:center;color:#fff;min-width:28px;transition:width .3s ease}
+.ab-needs{background:#c0392b}
+.ab-savings{background:var(--accent)}
+.ab-play{background:var(--blue)}
+.alloc-legend{display:flex;gap:14px;margin-top:6px;font-size:12px;flex-wrap:wrap}
+.alloc-legend span{display:inline-flex;align-items:center;gap:5px}
+.alloc-legend i{width:10px;height:10px;border-radius:3px;display:inline-block}
+.alloc-target{font-size:11px;color:var(--muted);margin-top:2px}
+.alloc-target b{font-weight:700}
+.alloc-target .over{color:var(--bad);font-weight:700}
+.alloc-target .under{color:var(--good);font-weight:700}
 /* cloud sync */
 .sync-status{font-size:11px;color:var(--muted);padding:4px 0;text-align:center;line-height:1.3}
 .sync-status.ok{color:var(--good)}
@@ -528,11 +550,11 @@ const ICON = { edit: ic('pencil'), del: ic('trash') };
 /* ---------- data ---------- */
 const KEY = 'cio-budget-v1';
 let storageOK = true;
-let data = {incomes:[], bills:[], allocs:[], paid:{}, settings:{currency:'₱'}};
+let data = {incomes:[], bills:[], allocs:[], drafts:[], paid:{}, settings:{currency:'₱'}};
 function load(){
   try { const raw = localStorage.getItem(KEY); if (raw) data = Object.assign(data, JSON.parse(raw)); }
   catch(e){ storageOK = false; }
-  data.paid ||= {}; data.settings ||= {currency:'₱'}; CUR = data.settings.currency || '₱';
+  data.paid ||= {}; data.drafts ||= []; data.settings ||= {currency:'₱'}; CUR = data.settings.currency || '₱';
   if (!data.settings.trackFrom && (data.bills.length || data.incomes.length)){ data.settings.trackFrom = ymNow(); persist(); }
   fixStarterSchedule();
   // people who were already using the planner before the setup screen existed skip it
@@ -612,6 +634,14 @@ const SCHEMA = {
     {k:'cutoff', l:'Take it from', t:'select', opts:[['15th','First pay of the month (15th)'],['30th','Last pay of the month (30th)']], def:'15th', keep:1, show:{_sched:['semi','weekly']}},
     {k:'mode', l:'How much', t:'select', opts:[['fixed','Fixed amount'],['pct','% of what is left']], def:'fixed'},
     {k:'value', l:'Amount or %', t:'number', req:1, hint:'Fixed amounts come out first, then % buckets split what remains.'},
+  ]},
+  drafts: { label:'Draft expense', fields:[
+    {k:'name', l:'Expense name', t:'text', req:1, full:1, ph:'e.g. New laptop, Vacation trip'},
+    {k:'kind', l:'Type (best guess)', t:'select', opts:[['installment','Installment'],['monthly','Monthly / recurring'],['once','One-time']], def:'installment', full:1},
+    {k:'amount', l:'Estimated amount per payment', t:'number', ph:'Leave blank if unsure'},
+    {k:'price', l:'Estimated total price', t:'number', ph:'Leave blank if unsure'},
+    {k:'months', l:'Estimated months', t:'text', ph:'e.g. 6, 12, 24'},
+    {k:'notes', l:'Notes (why, when, where)', t:'text', full:1, ph:'e.g. Planning to get this around March'},
   ]},
 };
 
@@ -834,6 +864,7 @@ function viewMonth(){
   const bucketStats = Object.entries(M.buckets).map(([n,v]) => `<div class="card stat"><div class="lbl">${esc(n)}</div><div class="num">${money(v)}</div><div class="sub">set aside this month</div></div>`).join('');
   return `<div class="head"><h1>${ymLabel(ym)}</h1>
       <button class="btn" data-act="ym" data-v="${ymAdd(ym,-1)}">${ic('chevron-left')} Prev</button><button class="btn" data-act="ym" data-v="${ymAdd(ym,1)}">Next ${ic('chevron-right')}</button>
+      <button class="btn" data-act="add" data-store="drafts">${ic('pencil')} Draft</button>
       <button class="btn primary" data-act="add" data-store="bills" data-ym="${ym}">${ic('plus')} Add expense</button></div>
     ${monthChips()}
     <div class="card summary">
@@ -848,7 +879,9 @@ function viewMonth(){
       </tbody></table>
     </div>
     ${quickAdd(ym)}
+    ${allocMeter(ym, M)}
     ${data.allocs.length ? `<div class="stats">${bucketStats}<div class="card stat"><div class="lbl">Free / unallocated</div><div class="num ${M.unalloc<0?'neg':''}">${money(M.unalloc)}</div></div></div>` : ''}
+    ${draftsSection()}
     <div class="cut-grid ${M.P.length > 2 ? 'many' : ''}">${M.P.map(({p, C}) => cutCard(ym, p, C)).join('')}</div>${footer()}`;
 }
 function rowActs(store, id){
@@ -1436,6 +1469,7 @@ function openForm(store, id, preset={}){
       obj[f.k] = (!visible(f) && !f.keep) ? '' : f.t === 'number' ? (val === '' ? '' : num(val)) : String(val).trim();
     }
     if (rec){ const i = data[store].findIndex(r => r.id === rec.id); data[store][i] = obj; } else data[store].push(obj);
+    if (window._draftCleanup && store === 'bills' && !rec){ window._draftCleanup(); window._draftCleanup = null; }
     persist(); closeModal(); render(); toast(`${sc.label} ${rec?'updated':'added'}`);
   });
 }
@@ -1444,6 +1478,58 @@ function confirmDel(store, id){
   showModal(`<h2>Delete ${SCHEMA[store].label.toLowerCase()}?</h2><p>“${esc(rec.name)}” will be removed from every month.</p>
     <p class="note">Tip: if it just ended, edit it and set an end month instead, so past months stay accurate.</p>
     <div class="mact"><button class="btn" data-act="close">Cancel</button><button class="btn primary" style="background:var(--bad);border-color:var(--bad)" data-act="confirmdel" data-store="${store}" data-id="${id}">Delete</button></div>`);
+}
+
+/* ---------- 60/20/20 budget allocation ---------- */
+const BUDGET_RULE = {start:'2027-10', needs:60, savings:20, play:20};
+function budgetRuleActive(ym){ return idx(ym) >= idx(BUDGET_RULE.start); }
+function allocMeter(ym, M){
+  if (!budgetRuleActive(ym)) return '';
+  const income = M.income;
+  if (income <= 0) return '';
+  const needsAmt = M.youPay;
+  const savingsAmt = sum(Object.entries(M.buckets).filter(([n]) => /sav|emerg|fund/i.test(n)).map(([,v]) => v));
+  const playAmt = sum(Object.entries(M.buckets).filter(([n]) => /play|fun|wants/i.test(n)).map(([,v]) => v));
+  const otherBuckets = M.left - needsAmt > 0 ? sum(Object.values(M.buckets)) : 0;
+  const needsPct = Math.round(needsAmt / income * 100);
+  const savingsPct = Math.round(savingsAmt / income * 100);
+  const playPct = Math.round(playAmt / income * 100);
+  const unallocPct = Math.max(0, 100 - needsPct - savingsPct - playPct);
+  const status = (actual, target) => actual > target ? `<span class="over">${actual}%</span> (target ${target}%)` : actual === target ? `<span class="under">${actual}%</span>` : `<span class="under">${actual}%</span> (target ${target}%)`;
+  return `<div class="alloc-meter card pad">
+    <div class="sec-t" style="margin-bottom:8px">Budget allocation vs 60/20/20 rule</div>
+    <div class="alloc-bar">
+      <div class="ab-needs" style="width:${needsPct}%" title="Needs/Bills: ${needsPct}%">${needsPct > 8 ? needsPct+'%' : ''}</div>
+      <div class="ab-savings" style="width:${savingsPct}%" title="Savings: ${savingsPct}%">${savingsPct > 8 ? savingsPct+'%' : ''}</div>
+      <div class="ab-play" style="width:${playPct}%" title="Play: ${playPct}%">${playPct > 8 ? playPct+'%' : ''}</div>
+      ${unallocPct > 0 ? `<div style="width:${unallocPct}%;background:var(--surface-2);color:var(--muted)">${unallocPct > 8 ? unallocPct+'%' : ''}</div>` : ''}
+    </div>
+    <div class="alloc-legend">
+      <span><i style="background:#c0392b"></i> Needs/debts ${status(needsPct, BUDGET_RULE.needs)} = ${money(needsAmt)}</span>
+      <span><i style="background:var(--accent)"></i> Savings ${status(savingsPct, BUDGET_RULE.savings)} = ${money(savingsAmt)}</span>
+      <span><i style="background:var(--blue)"></i> Play ${status(playPct, BUDGET_RULE.play)} = ${money(playAmt)}</span>
+      ${unallocPct > 0 ? `<span><i style="background:var(--surface-2)"></i> Unallocated ${unallocPct}% = ${money(income - needsAmt - savingsAmt - playAmt)}</span>` : ''}
+    </div>
+    <div class="alloc-target">Target: <b>${BUDGET_RULE.needs}%</b> needs / <b>${BUDGET_RULE.savings}%</b> savings / <b>${BUDGET_RULE.play}%</b> play${needsPct > BUDGET_RULE.needs ? ` &middot; <span class="over">bills ${needsPct - BUDGET_RULE.needs}% over target</span>` : ''}</div>
+  </div>`;
+}
+
+/* ---------- drafts ---------- */
+function draftsSection(){
+  if (!data.drafts || !data.drafts.length) return '';
+  return `<div class="card draft-card pad" style="margin-bottom:16px">
+    <div class="sec-t" style="margin-bottom:8px">Draft expenses <span style="font-weight:400;text-transform:none;letter-spacing:0;font-size:11px;color:var(--muted)">(not counted yet)</span>
+      <a data-act="add" data-store="drafts">${ic('plus')} Add</a></div>
+    ${data.drafts.map(d => {
+      const details = [d.kind === 'installment' && d.months ? d.months + ' months' : d.kind, d.price ? 'total ' + money(num(d.price)) : ''].filter(Boolean).join(' · ');
+      return `<div class="draft-line">
+        <div class="nm">${esc(d.name)}${details ? `<small>${esc(details)}</small>` : ''}${d.notes ? `<small>${esc(d.notes)}</small>` : ''}</div>
+        <div class="amt">${d.amount ? '~' + money(num(d.amount)) + '/mo' : 'TBD'}</div>
+        <button class="btn sm draft-convert" data-act="draft-to-bill" data-id="${d.id}" title="Convert to real expense">${ic('arrow-right')} Activate</button>
+        ${rowActs('drafts', d.id)}
+      </div>`;
+    }).join('')}
+  </div>`;
 }
 
 /* ---------- backup ---------- */
@@ -1677,6 +1763,18 @@ document.addEventListener('click', e => {
   else if (act === 'export') exportBackup();
   else if (act === 'import') $('#import-file').click();
   else if (act === 'cloud-sync') openSyncModal();
+  else if (act === 'draft-to-bill'){
+    const draft = data.drafts.find(d => d.id === id);
+    if (draft){
+      const preset = {name:draft.name, kind:draft.kind || 'installment', amount:draft.amount || '', price:draft.price || '', months:draft.months || '', notes:draft.notes || ''};
+      openForm('bills', null, preset);
+      // Remove from drafts after modal opens
+      const removeDraft = () => { data.drafts = data.drafts.filter(d => d.id !== id); persist(); };
+      const origClose = closeModal;
+      // Will be removed after the bill is saved via the form submit handler
+      window._draftCleanup = removeDraft;
+    }
+  }
 });
 document.addEventListener('change', e => {
   const el = e.target;
